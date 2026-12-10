@@ -1,4 +1,4 @@
-"""Testy integracyjne przedłużeń (RB-05) — tablica decyzyjna warunków przedłużenia."""
+"""Testy integracyjne przedłużeń — tablica decyzyjna warunków przedłużenia."""
 
 from __future__ import annotations
 
