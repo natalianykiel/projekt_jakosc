@@ -1,4 +1,4 @@
-"""Testy integracyjne wypożyczeń (RB-01, RB-02, RB-03, RB-10).
+"""Testy integracyjne wypożyczeń.
 
 Techniki: tablica decyzyjna warunków wypożyczenia, wartości brzegowe limitów i progu blokady.
 """
