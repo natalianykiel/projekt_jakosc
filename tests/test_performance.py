@@ -1,4 +1,4 @@
-"""Test wydajnościowy (WJ-05, KA-10).
+"""Test wydajnościowy.
 
 Katalog 10 000 egzemplarzy (2 000 tytułów × 5) i 1 000 czytelników;
 2 000 operacji (1 000 wypożyczeń + 1 000 zwrotów) musi zająć mniej niż 1 sekundę.
