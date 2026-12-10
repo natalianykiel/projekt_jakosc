@@ -1,7 +1,4 @@
 """Testy jednostkowe modelu: wartości domyślne i etykiety stanów widoczne dla użytkownika.
-
-Dodane po analizie mutantów, które przeżyły pierwszy przebieg testów mutacyjnych
-(zmiana wartości domyślnych i etykiet nie była wykrywana).
 """
 
 from __future__ import annotations
