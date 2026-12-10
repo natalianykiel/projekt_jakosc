@@ -1,307 +1,40 @@
-# System wypożyczeń biblioteki — projekt zarządzania jakością
+# System wypożyczeń biblioteki
 
-![CI](https://github.com/natalianykiel/projekt_jakosc/actions/workflows/ci.yml/badge.svg)
+Projekt z przedmiotu **Jakość oprogramowania** (Uniwersytet Łódzki).
+Autorka: **Natalia Nykiel**
 
-Projekt zaliczeniowy z przedmiotu **Jakość oprogramowania** (Uniwersytet Łódzki).
-Autorka: **Natalia Nykiel**.
+Prototyp systemu wypożyczeń w bibliotece uczelnianej napisany w Pythonie (3.9 lub nowszy) wraz z zestawem
+testów automatycznych i raportami z narzędzi jakości. Kod aplikacji nie używa żadnych zewnętrznych bibliotek;
+dodatkowe pakiety są potrzebne tylko do testów i analizy.
 
-Dokument opisuje system, wymagania jakościowe, kryteria akceptacji, rejestr ryzyk, plan testów,
-wyniki testów i wnioski. Implementacja w Pythonie, testy automatyczne i raporty z narzędzi
-są częścią repozytorium.
+## Funkcjonalności
 
-**Spis treści:**
-[1. Opis systemu](#1-opis-systemu) ·
-[2. Wymagania jakościowe](#2-wymagania-jakościowe) ·
-[3. Kryteria akceptacji](#3-kryteria-akceptacji) ·
-[4. Rejestr ryzyk](#4-rejestr-ryzyk) ·
-[5. Plan testów](#5-plan-testów) ·
-[6. Realizacja i wyniki testów](#6-realizacja-i-wyniki-testów) ·
-[7. Wnioski](#7-wnioski) ·
-[8. Uzasadnienie decyzji](#8-uzasadnienie-kluczowych-decyzji) ·
-[9. Uruchomienie](#9-jak-uruchomić)
+* katalog książek (ISBN, tytuł, autor) i egzemplarzy,
+* rejestracja czytelników: student (5 książek na 30 dni) i pracownik (10 książek na 60 dni),
+* wypożyczenia i zwroty,
+* kary za przetrzymanie: 0,50 zł za dzień, najwyżej 30 zł za jedno wypożyczenie,
+* blokada konta przy karach od 10 zł albo przy przetrzymanej książce,
+* przedłużenia o 30 dni (najwyżej 2 razy),
+* rezerwacje z kolejką; zwrócony egzemplarz czeka 3 dni na pierwszą osobę z kolejki,
+* powiadomienia o egzemplarzu czekającym na odbiór,
+* wpłaty na poczet kar,
+* raport przeterminowanych wypożyczeń.
 
----
+Każda odrzucona operacja zgłasza wyjątek z komunikatem po polsku i **nie zmienia stanu systemu**
+(najpierw sprawdzane są wszystkie warunki, dopiero potem wprowadzane zmiany).
 
-## 1. Opis systemu
+## Uruchomienie
 
-### 1.1 Cel systemu
-System obsługuje **wypożyczenia w bibliotece uczelnianej**: katalog tytułów i egzemplarzy,
-wypożyczenia i zwroty, przedłużenia, kolejkę rezerwacji, naliczanie kar za przetrzymanie
-oraz wpłaty. Celem jest egzekwowanie regulaminu bez pomyłek. Chodzi o to, żeby czytelnik nie
-dostał niesłusznej kary albo blokady, a egzemplarz nie „zginął” w systemie.
-
-### 1.2 Główni użytkownicy
-| Użytkownik | Rola |
-|---|---|
-| **Bibliotekarz** | Wykonuje operacje: wypożycza, przyjmuje zwroty, rezerwacje, wpłaty, przegląda listę przetrzymanych książek. |
-| **Czytelnik — student** | Wypożycza do 5 książek na 30 dni; dostaje powiadomienia o odłożonych egzemplarzach. |
-| **Czytelnik — pracownik uczelni** | Wypożycza do 10 książek na 60 dni. |
-| **Administrator** | Ustala parametry regulaminu (`LendingPolicy`) — limity, terminy, stawki kar. |
-
-### 1.3 Podstawowy sposób działania — reguły biznesowe
-| ID | Reguła |
-|---|---|
-| RB-01 | **Limit wypożyczeń:** student 5, pracownik 10. Czytelnik nie może mieć dwóch egzemplarzy tego samego tytułu. |
-| RB-02 | **Termin zwrotu** = data wypożyczenia + 30 dni (student) / 60 dni (pracownik). |
-| RB-03 | **Blokada konta**, gdy nieopłacone kary ≥ 10,00 zł **lub** czytelnik przetrzymuje książkę. Zablokowany czytelnik nie wypożycza, nie przedłuża, nie rezerwuje. |
-| RB-04 | **Kara:** 0,50 zł za każdy dzień po terminie (zwrot w dniu terminu — bez kary), maks. 30,00 zł za jedno wypożyczenie. |
-| RB-05 | **Przedłużenie** o 30 dni od bieżącego terminu, maks. 2 razy; niedozwolone, gdy wypożyczenie jest przeterminowane, gdy ktoś czeka na tytuł lub gdy konto jest zablokowane. |
-| RB-06 | **Rezerwacja** tylko, gdy żaden egzemplarz nie stoi na półce; maks. 3 aktywne rezerwacje; jedna rezerwacja tytułu na osobę; nie można rezerwować tytułu, który się ma wypożyczony. Kolejka FIFO. |
-| RB-07 | **Odbiór rezerwacji:** zwrócony (lub nowo dodany) egzemplarz jest odkładany dla pierwszej osoby z kolejki na 3 dni i czytelnik dostaje powiadomienie. Wydać go można tylko tej osobie. Po terminie rezerwacja wygasa, a egzemplarz przechodzi do kolejnej osoby lub wraca na półkę. |
-| RB-08 | **Wpłata:** kwota > 0, nie większa niż zadłużenie, najwyżej 2 miejsca po przecinku; `float` odrzucany. |
-| RB-09 | **Walidacja danych:** ISBN-10/ISBN-13 z poprawną cyfrą kontrolną, niepuste pola tekstowe (maks. 200 znaków). |
-| RB-10 | **Atomowość:** odrzucona operacja nie zmienia stanu systemu. |
-
-### 1.4 Architektura
-```mermaid
-flowchart LR
-    B([Bibliotekarz]) --> S[LibraryService<br/>operacje i reguły]
-    S --> P[LendingPolicy<br/>parametry regulaminu]
-    S --> R[InMemoryRepository<br/>dane + indeksy]
-    S --> C[Clock<br/>bieżąca data]
-    S --> N[Notifier<br/>powiadomienia]
-    S --> V[isbn / money<br/>walidacja]
-```
-| Moduł | Odpowiedzialność |
-|---|---|
-| `service.py` | Fasada z operacjami: `borrow`, `return_copy`, `renew`, `reserve`, `cancel_reservation`, `expire_uncollected_holds`, `pay_fine`, `overdue_loans`, … |
-| `policy.py` | Wszystkie parametry regulaminu w jednym miejscu + obliczanie terminów i kar. |
-| `models.py` | Klasy danych: `Book`, `Copy`, `Reader`, `Loan`, `Reservation` i ich stany. |
-| `repository.py` | Przechowywanie danych w pamięci z indeksami (szybkie wyszukiwanie). |
-| `clock.py`, `notifications.py` | Wstrzykiwane zależności (zegar, powiadomienia) — umożliwiają testowanie. |
-| `isbn.py`, `money.py`, `errors.py` | Walidacja ISBN, operacje na kwotach (`Decimal`), wyjątki domenowe. |
-
-Stany egzemplarza i rezerwacji (podstawa testów przejść stanów):
-```mermaid
-stateDiagram-v2
-    direction LR
-    state "Dostępny" as AVAILABLE
-    state "Wypożyczony" as ON_LOAN
-    state "Odłożony" as ON_HOLD
-    [*] --> AVAILABLE: dodanie (brak kolejki)
-    [*] --> ON_HOLD: dodanie (ktoś czeka)
-    AVAILABLE --> ON_LOAN: wypożyczenie
-    ON_LOAN --> AVAILABLE: zwrot (brak kolejki)
-    ON_LOAN --> ON_HOLD: zwrot (ktoś czeka)
-    ON_HOLD --> ON_LOAN: wypożyczenie przez rezerwującego
-    ON_HOLD --> ON_HOLD: wygaśnięcie lub anulowanie, kolejna osoba
-    ON_HOLD --> AVAILABLE: wygaśnięcie lub anulowanie (brak kolejki)
-```
-```mermaid
-stateDiagram-v2
-    direction LR
-    state "Oczekuje" as WAITING
-    state "Gotowa do odbioru" as READY
-    state "Zrealizowana" as FULFILLED
-    state "Anulowana" as CANCELLED
-    state "Wygasła" as EXPIRED
-    [*] --> WAITING: rezerwacja
-    WAITING --> READY: egzemplarz odłożony
-    WAITING --> CANCELLED: anulowanie
-    READY --> FULFILLED: wypożyczenie
-    READY --> CANCELLED: anulowanie
-    READY --> EXPIRED: brak odbioru w 3 dni
+```bash
+python -m venv .venv
+source .venv/bin/activate
+pip install -e ".[dev]"
+python -m library_lending
+pytest
 ```
 
-**Zakres i ograniczenia prototypu:** dane w pamięci (bez bazy danych), brak interfejsu
-graficznego i uwierzytelniania, praca jednowątkowa. Ograniczenia te zostały ujęte w rejestrze
-ryzyk (RZ-09, RZ-12).
+Polecenie `python -m library_lending` uruchamia krótką demonstrację:
 
----
-
-## 2. Wymagania jakościowe
-Wymagania opisano według modelu jakości produktu **ISO/IEC 25010**.
-
-| ID | Charakterystyka (ISO/IEC 25010) | Wymaganie | Dlaczego istotne |
-|---|---|---|---|
-| WJ-01 | Przydatność funkcjonalna — poprawność | System realizuje reguły RB-01…RB-10 bez odstępstw. | Błąd oznacza niesłuszną karę, blokadę albo wydanie książki komuś, kto nie powinien jej dostać. |
-| WJ-02 | Przydatność funkcjonalna — dokładność obliczeń | Kary i wpłaty liczone dokładnie do 1 grosza. | Chodzi o pieniądze czytelników — każda rozbieżność to reklamacja. |
-| WJ-03 | Niezawodność — odporność na błędy, integralność danych | Stan zawsze spójny; odrzucona operacja niczego nie zmienia; awaria powiadomień nie przerywa operacji. | System jest jedynym źródłem wiedzy o tym, gdzie są egzemplarze. |
-| WJ-04 | Utrzymywalność — testowalność, analizowalność, modyfikowalność | Kod prosty, otypowany, z wysokim pokryciem testami; parametry regulaminu w jednym miejscu. | Regulamin biblioteki zmienia się — zmiany muszą być tanie i bezpieczne. |
-| WJ-05 | Efektywność wykonania — zachowanie w czasie | Operacje natychmiastowe także przy dużym katalogu. | Obsługa czytelnika przy ladzie nie może czekać. |
-| WJ-06 | Zdolność interakcji (użyteczność) — ochrona przed błędami użytkownika | Walidacja danych i komunikaty po polsku z konkretnym powodem odmowy. | Bibliotekarz musi umieć wyjaśnić czytelnikowi, dlaczego operacja się nie udała. |
-| WJ-07 | Bezpieczeństwo — integralność | Brak znanych słabości w kodzie; błędne dane nie mogą zepsuć stanu. | Ochrona przed nadużyciami i błędami wprowadzania. |
-
----
-
-## 3. Kryteria akceptacji
-Mierzalne warunki, po których spełnieniu uznaje się wymagania za spełnione. Wynik każdego
-kryterium podano w [sekcji 6](#6-realizacja-i-wyniki-testów).
-
-| ID | Wymaganie | Kryterium (mierzalne) | Weryfikacja |
-|---|---|---|---|
-| KA-01 | WJ-01 | 100% testów (jednostkowych, integracyjnych, akceptacyjnych S1–S4) kończy się sukcesem. | `pytest` |
-| KA-02 | WJ-01 | Każda reguła RB-01…RB-10 ma ≥ 1 test pozytywny i ≥ 1 negatywny. | macierz śledzenia (5.6) |
-| KA-03 | WJ-02 | 0 rozbieżności w tabeli wartości brzegowych kar (11 przypadków); własności: 0 ≤ kara ≤ 30 zł, kara niemalejąca w czasie, liniowa do 60 dni. | `pytest`, Hypothesis |
-| KA-04 | WJ-03 | Niezmienniki I1–I6 prawdziwe po każdym kroku w 150 losowych sekwencjach po 40 operacji; każda odrzucona operacja zostawia identyczny stan. | Hypothesis (test stanowy) |
-| KA-05 | WJ-03 | Wyjątek w kanale powiadomień nie przerywa zwrotu (zwrot zapisany, błąd w logu). | `pytest` + `unittest.mock` |
-| KA-06 | WJ-04 | Pokrycie instrukcji ≥ 90% i gałęzi ≥ 85%. | `pytest-cov` |
-| KA-07 | WJ-04 | Testy mutacyjne: ≥ 80% mutantów zabitych. | `mutmut` |
-| KA-08 | WJ-04 | `pylint` ≥ 9,0/10; `flake8` 0 uwag; złożoność cyklomatyczna każdej funkcji ≤ 10 (ranga A–B); indeks utrzymywalności każdego modułu — ranga A. | `pylint`, `flake8`, `radon`, `xenon` |
-| KA-09 | WJ-04 | `mypy --strict`: 0 błędów. | `mypy` |
-| KA-10 | WJ-05 | 2 000 operacji (wypożyczenia + zwroty) na katalogu 10 000 egzemplarzy i 1 000 czytelników < 1 s. | test wydajnościowy |
-| KA-11 | WJ-06 | Każda odmowa zgłasza dedykowany wyjątek z komunikatem po polsku podającym powód; testy sprawdzają treść komunikatów. | `pytest.raises(..., match=...)` |
-| KA-12 | WJ-07 | `bandit`: 0 problemów; błędny ISBN, kwota lub pusty tekst są odrzucane. | `bandit`, testy walidacji |
-
----
-
-## 4. Rejestr ryzyk
-Skala: **P** — prawdopodobieństwo (1–5), **S** — skutek (1–5), **R = P × S**.
-Priorytet: **wysoki** R ≥ 12, **średni** 6–11, **niski** ≤ 5. Ryzyka posortowano malejąco wg R.
-
-| ID | Ryzyko | P | S | R | Priorytet | Postępowanie (strategia → działania) | Weryfikacja | Ryzyko rezydualne |
-|---|---|---|---|---|---|---|---|---|
-| RZ-01 | Błędne naliczenie kary (zaokrąglenia `float`, pomyłka o 1 dzień, brak limitu) | 4 | 4 | **16** | Wysoki | Redukcja → `Decimal` i zaokrąglanie do grosza, odrzucanie `float`, jawna definicja dnia spóźnienia, testy wartości brzegowych i własności | `test_policy_and_money.py`, `test_properties.py` | Niskie |
-| RZ-02 | Niespójny stan (egzemplarz wypożyczony dwa razy, odłożony bez rezerwacji, „zgubiony”) | 3 | 5 | **15** | Wysoki | Redukcja → zasada „najpierw walidacja, potem zmiana”, niezmienniki I1–I6 w teście stanowym, testy atomowości | `TestLibraryStateMachine` | Niskie |
-| RZ-03 | Błędy kolejki rezerwacji (pominięcie osoby, odłożenie, które nie wygasa, egzemplarz na półce mimo kolejki) | 3 | 4 | **12** | Wysoki | Redukcja → kolejka FIFO, testy przejść stanów, niezmienniki I4–I5, scenariusz S3 | `test_reservations.py`, `test_acceptance.py` | Niskie |
-| RZ-04 | Niejednoznaczne wymagania (np. czy zwrot w dniu terminu jest spóźniony?) | 4 | 3 | **12** | Wysoki | Unikanie → reguły RB-01…RB-10 spisane jawnie i zakodowane jako testy (specyfikacja przez przykłady) | wszystkie testy | Niskie |
-| RZ-05 | Wycieki danych osobowych czytelników (RODO), brak uwierzytelniania | 2 | 5 | 10 | Średni | Akceptacja w prototypie (dane tylko w pamięci, minimalny zakres) → przed wdrożeniem: kontrola dostępu, szyfrowanie, dziennik audytu | poza zakresem | Średnie |
-| RZ-06 | Błędy dat (granice dni, koniec roku, rok przestępny) | 3 | 3 | 9 | Średni | Redukcja → wyłącznie daty bez godzin, wstrzykiwany zegar, testy granic | `test_policy_and_money.py`, `test_borrowing.py` | Niskie |
-| RZ-07 | Obejście reguł (nieskończone przedłużanie, wypożyczanie mimo blokady, przekroczenie limitu) | 3 | 3 | 9 | Średni | Redukcja → tablice decyzyjne, wartości brzegowe limitów, niezmienniki I2 i I6 | `test_borrowing.py`, `test_renewals.py` | Niskie |
-| RZ-08 | Regresje i spadek jakości kodu przy dalszym rozwoju | 3 | 3 | 9 | Średni | Redukcja → CI (GitHub Actions) przy każdym pushu: testy, pokrycie, pylint, mypy, xenon, bandit | `.github/workflows/ci.yml` | Niskie |
-| RZ-09 | Testy dają fałszywe poczucie bezpieczeństwa (wysokie pokrycie, słabe asercje) | 3 | 3 | 9 | Średni | Redukcja → testy mutacyjne, asercje na stanie i treści komunikatów | `mutmut` | Niskie |
-| RZ-10 | Awaria usługi powiadomień przerywa zwrot | 2 | 4 | 8 | Średni | Redukcja → izolacja błędów powiadomień + logowanie | `test_notification_failure_does_not_break_return` | Niskie (brak ponawiania — zaakceptowane) |
-| RZ-11 | Współbieżność — dwóch bibliotekarzy wydaje ten sam egzemplarz jednocześnie | 2 | 4 | 8 | Średni | Akceptacja w prototypie (jeden wątek) → przy wdrożeniu transakcje bazy danych | poza zakresem | Średnie |
-| RZ-12 | Niska wydajność przy dużym katalogu | 2 | 2 | 4 | Niski | Redukcja → indeksy w repozytorium, test wydajnościowy | `test_performance.py` | Niskie |
-
----
-
-## 5. Plan testów
-
-### 5.1 Co będzie testowane
-* Wszystkie operacje `LibraryService` i reguły RB-01…RB-10.
-* Obliczenia: terminy, kary, kwoty, cyfry kontrolne ISBN.
-* Spójność stanu (niezmienniki) i atomowość operacji.
-* Odporność na awarię powiadomień, wydajność, jakość statyczna kodu.
-
-**Poza zakresem:** interfejs użytkownika, baza danych, współbieżność, bezpieczeństwo
-infrastruktury (prototyp ich nie zawiera — patrz RZ-05, RZ-11).
-
-### 5.2 Rodzaje testów
-| Rodzaj | Cel | Narzędzie | Pliki |
-|---|---|---|---|
-| Jednostkowe | Pojedyncze funkcje: ISBN, kwoty, polityka kar i terminów, model | `pytest` | `test_isbn.py`, `test_policy_and_money.py`, `test_models.py` |
-| Integracyjne | Serwis + repozytorium + zegar + powiadomienia (mock) | `pytest`, `unittest.mock` | `test_catalog.py`, `test_borrowing.py`, `test_returns_and_payments.py`, `test_renewals.py`, `test_reservations.py` |
-| Akceptacyjne | Historyjki użytkownika S1–S4 (Given/When/Then) | `pytest` | `test_acceptance.py` |
-| Oparte na własnościach | Własności obliczeń na losowych danych + test stanowy z niezmiennikami | Hypothesis | `test_properties.py` |
-| Wydajnościowy | Czas operacji na dużym katalogu | `pytest` + `time.perf_counter` | `test_performance.py` |
-| Mutacyjne | Ocena skuteczności testów | `mutmut` 2.5 | `scripts/mutmut_runner.sh` |
-| Analiza statyczna | Styl, typy, złożoność, bezpieczeństwo | `flake8`, `pylint`, `mypy`, `radon`, `xenon`, `bandit` | — |
-| Regresyjne (CI) | Wszystko powyżej (poza mutacyjnymi) przy każdym pushu, Python 3.9/3.12/3.13 | GitHub Actions | `.github/workflows/ci.yml` |
-
-### 5.3 Techniki projektowania testów
-* **Klasy równoważności** — np. ISBN: poprawny ISBN-13 / ISBN-10 / z „X” / zła cyfra kontrolna / zła długość / znaki spoza ASCII.
-* **Wartości brzegowe** — kara (−1, 0, 1, 59, 60, 61 dni), próg blokady (9,99 / 10,00 / 10,01 zł), limit wypożyczeń (5./6.), przedłużeń (2./3.), rezerwacji (3./4.), termin odbioru (3./4. dzień), długość tytułu (200/201 znaków).
-* **Tablica decyzyjna** — warunki wypożyczenia (poniżej) i przedłużenia.
-* **Przejścia stanów** — diagramy z sekcji 1.4: każde przejście ma test, również niedozwolone (np. ponowny zwrot, anulowanie anulowanej rezerwacji).
-* **Testy oparte na własnościach** — zamiast pojedynczych przykładów: „dla każdej daty kara ∈ [0; 30]”, „każda zmiana jednej cyfry ISBN-13 jest wykrywana”.
-* **Specyfikacja przez przykłady** — scenariusze akceptacyjne S1–S4.
-
-**Tablica decyzyjna — wypożyczenie egzemplarza:**
-
-| Warunek \ Reguła | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 |
-|---|---|---|---|---|---|---|---|---|---|
-| Konto zablokowane | T | N | N | N | N | N | N | N | N |
-| Limit osiągnięty | – | T | N | N | N | N | N | N | N |
-| Ma już ten tytuł | – | – | T | N | N | N | N | N | N |
-| Stan egzemplarza | – | – | – | wypożyczony | odłożony dla innego | odłożony dla niego, po terminie | odłożony dla niego, w terminie | dostępny, ale dla czytelnika odłożono inny egz. | dostępny |
-| **Wynik** | `ReaderBlocked` | `LoanLimitExceeded` | `CopyNotAvailable` | `CopyNotAvailable` | `CopyNotAvailable` | `CopyNotAvailable` | **wypożyczenie** + rezerwacja zrealizowana | `CopyNotAvailable` | **wypożyczenie** |
-
-### 5.4 Przykładowe przypadki testowe i oczekiwane wyniki
-| ID | Dane / warunki wstępne | Kroki | Oczekiwany wynik | Test |
-|---|---|---|---|---|
-| TC-01 | Student, dostępny egzemplarz, 03.03.2025 | wypożycz | Wypożyczenie WYP-1, termin 02.04.2025, egzemplarz „wypożyczony” | `test_borrow_creates_loan_and_marks_copy` |
-| TC-02 | Student z 5 wypożyczeniami | wypożycz 6. egzemplarz | `LoanLimitExceededError`, egzemplarz dalej dostępny | `test_loan_limit_boundary` |
-| TC-03 | Saldo 9,99 / 10,00 / 10,01 zł | wypożycz | sukces / blokada / blokada | `test_block_threshold_on_borrow` |
-| TC-04 | Wypożyczenie z terminem T | sprawdź blokadę w dniu T i T+1 | T — konto aktywne; T+1 — blokada „przetrzymane egzemplarze” | `test_overdue_loan_blocks_new_borrowing` |
-| TC-05 | Termin T | zwrot w T, T+1, T+60, T+61 | kara 0,00 / 0,50 / 30,00 / 30,00 zł | `test_fine_boundary_values` |
-| TC-06 | Termin 28.02.2024 (rok przestępny) | zwrot 01.03.2024 | 2 dni → 1,00 zł | `test_fine_counts_calendar_days_across_leap_day` |
-| TC-07 | Aktywne wypożyczenie | przedłuż 3 razy | 2× sukces (termin +60 dni), 3. — `RenewalNotAllowedError`, stan bez zmian | `test_renewal_limit_boundary` |
-| TC-08 | Ktoś zarezerwował tytuł | przedłuż | odmowa „czekają inni czytelnicy” | `test_renewal_refused_when_someone_waits` |
-| TC-09 | Egzemplarz na półce | zarezerwuj | odmowa „dostępny na półce” | `test_reserve_refused_when_copy_on_shelf` |
-| TC-10 | Kolejka: 1 osoba | zwrot | egzemplarz „odłożony”, rezerwacja „gotowa”, termin odbioru +3 dni, 1 powiadomienie | `test_return_with_queue_holds_copy_and_notifies` |
-| TC-11 | Kolejka: 2 osoby, egzemplarz odłożony | upływ 4 dni + zadanie dzienne | rezerwacja 1. osoby „wygasła”, egzemplarz odłożony dla 2. osoby, oba powiadomienia | `test_expired_hold_passes_copy_to_next_reader` |
-| TC-12 | Dług 12,00 zł | wpłać 0 / −1 / 12,01 / 1,001 / `1.5` (float) | `InvalidPaymentError`, stan bez zmian | `test_invalid_payment_is_rejected_without_changes` |
-| TC-13 | ISBN z „²” lub cyframi arabskimi | waliduj | odrzucony (choć `str.isdigit()` zwraca dla nich `True`) | `test_invalid_isbn_is_rejected` |
-| TC-14 | Kanał powiadomień rzuca wyjątek | zwrot przy kolejce | zwrot zapisany, błąd zalogowany | `test_notification_failure_does_not_break_return` |
-| TC-15 | Losowe sekwencje 40 operacji | 150 przebiegów | niezmienniki I1–I6 zawsze prawdziwe, odrzucone operacje nie zmieniają stanu | `TestLibraryStateMachine` |
-| TC-16 | 10 000 egz., 1 000 czytelników | 1 000 wypożyczeń + 1 000 zwrotów | czas < 1 s | `test_2000_operations_on_large_catalog_under_one_second` |
-
-**Niezmienniki sprawdzane w teście stanowym:**
-I1 — egzemplarz jest „wypożyczony” ⇔ ma dokładnie jedno aktywne wypożyczenie;
-I2 — nikt nie przekracza limitu wypożyczeń;
-I3 — zadłużenie ≥ 0 i wyrażone w groszach;
-I4 — jeśli ktoś czeka na tytuł, żaden jego egzemplarz nie stoi na półce;
-I5 — egzemplarz „odłożony” ⇔ wskazuje na niego dokładnie jedna rezerwacja „gotowa”;
-I6 — liczba przedłużeń ≤ 2.
-
-### 5.5 Kryteria wejścia i zakończenia testów
-* **Wejście:** kod kompiluje się, reguły RB spisane, środowisko z `pip install -e ".[dev]"`.
-* **Zakończenie:** spełnione wszystkie kryteria KA-01…KA-12; brak otwartych defektów o wysokim priorytecie.
-
-### 5.6 Macierz śledzenia (reguła → testy)
-| Reguła | Testy pozytywne | Testy negatywne |
-|---|---|---|
-| RB-01 | `test_loan_limit_boundary` (5./10. wypożyczenie), `test_returning_one_book_frees_a_slot` | `test_loan_limit_boundary` (6./11.), `test_second_copy_of_same_title_is_refused` |
-| RB-02 | `test_borrow_creates_loan_and_marks_copy`, `test_employee_gets_60_days`, `test_due_date_crosses_year_boundary` | `test_policy_rejects_invalid_configuration` |
-| RB-03 | `test_block_threshold_on_borrow[9.99]`, `test_payment_below_threshold_unblocks_account` | `test_block_threshold_on_borrow[10.00]`, `test_overdue_loan_blocks_new_borrowing`, `test_renewal_refused_for_blocked_reader`, `test_blocked_reader_cannot_reserve` |
-| RB-04 | `test_late_return_adds_fine_to_balance`, `test_fines_from_several_loans_accumulate` | `test_fine_boundary_values` (0 dni, limit), `test_return_on_time_has_no_fine` |
-| RB-05 | `test_renewal_extends_from_current_due_date`, `test_renewal_on_due_date_is_allowed` | `test_renewal_limit_boundary`, `test_overdue_loan_cannot_be_renewed`, `test_renewal_refused_when_someone_waits`, `test_finished_loan_cannot_be_renewed` |
-| RB-06 | `test_reserve_when_no_copy_available`, `test_queue_is_fifo` | `test_reserve_refused_when_copy_on_shelf`, `test_duplicate_reservation_refused`, `test_reservation_limit_boundary`, `test_cannot_reserve_title_you_are_holding` |
-| RB-07 | `test_return_with_queue_holds_copy_and_notifies`, `test_expired_hold_passes_copy_to_next_reader`, `test_new_copy_goes_to_waiting_reader` | `test_only_first_in_queue_can_collect`, `test_collecting_after_deadline_is_refused`, `test_reader_with_hold_must_take_the_held_copy` |
-| RB-08 | `test_partial_payment`, `test_full_payment_clears_balance` | `test_invalid_payment_is_rejected_without_changes`, `test_parse_money_rejects_invalid_amounts` |
-| RB-09 | `test_valid_isbn_is_accepted`, `test_add_book_normalizes_isbn_and_trims_text` | `test_invalid_isbn_is_rejected`, `test_add_book_validates_input`, `test_duplicate_isbn_is_rejected` |
-| RB-10 | `TestLibraryStateMachine` (każda operacja) | `test_rejected_borrow_does_not_change_state` i inne testy z `snapshot()` |
-
----
-
-## 6. Realizacja i wyniki testów
-Środowisko: macOS, Python 3.9.6, pytest 8.4, Hypothesis 6.141, coverage 7.10, mutmut 2.5.1.
-CI powtarza testy na Ubuntu z Pythonem 3.9, 3.12 i 3.13.
-Pełne wyniki narzędzi są w katalogu [`raporty/`](raporty/).
-
-### 6.1 Podsumowanie
-**Wszystkie kryteria akceptacji zostały spełnione.**
-
-| Kryterium | Próg | Wynik | Status | Raport |
-|---|---|---|---|---|
-| KA-01 testy | 100% zaliczonych | **198 / 198** (96 jednostkowych, 87 integracyjnych, 6 akceptacyjnych, 8 opartych na własnościach, 1 wydajnościowy), czas ok. 2,5 s | ✅ | [`pytest.txt`](raporty/pytest.txt), [`junit.xml`](raporty/junit.xml) |
-| KA-02 śledzenie reguł | każda RB: test + i − | 10 / 10 reguł (macierz 5.6) | ✅ | sekcja 5.6 |
-| KA-03 dokładność kar | 0 rozbieżności | 0 rozbieżności (11 wartości brzegowych + 3 własności × 150 przykładów) | ✅ | [`pytest.txt`](raporty/pytest.txt) |
-| KA-04 integralność | I1–I6 zawsze prawdziwe | 150 sekwencji × 40 operacji — 0 naruszeń, 0 zmian stanu po odrzuconej operacji | ✅ | `TestLibraryStateMachine` |
-| KA-05 odporność na awarię powiadomień | zwrot zapisany | zwrot zapisany, błąd w logu | ✅ | `test_notification_failure_does_not_break_return` |
-| KA-06 pokrycie | ≥ 90% instrukcji, ≥ 85% gałęzi | **100%** instrukcji (534/534), **100%** gałęzi (104/104) | ✅ | [`pokrycie.txt`](raporty/pokrycie.txt) |
-| KA-07 testy mutacyjne | ≥ 80% | **87,0%** (361/415) — w 1. przebiegu 74,0% | ✅ | [`mutmut.txt`](raporty/mutmut.txt) |
-| KA-08 utrzymywalność | pylint ≥ 9,0; CC ≤ 10; MI = A | pylint **10,00/10**; flake8 0 uwag; CC średnio 2,1 (A), maks. 8 (B); MI: 11/11 modułów A | ✅ | [`pylint.txt`](raporty/pylint.txt), [`radon_cc.txt`](raporty/radon_cc.txt), [`radon_mi.txt`](raporty/radon_mi.txt) |
-| KA-09 typowanie | 0 błędów | `mypy --strict`: 0 błędów w 11 plikach | ✅ | [`mypy.txt`](raporty/mypy.txt) |
-| KA-10 wydajność | < 1 s | **ok. 7 ms** dla 2 000 operacji (> 100× poniżej limitu) | ✅ | [`wydajnosc.txt`](raporty/wydajnosc.txt) |
-| KA-11 komunikaty | dedykowany wyjątek + powód | 10 klas wyjątków; treść komunikatów sprawdzana w testach (`match=`) | ✅ | testy |
-| KA-12 bezpieczeństwo | bandit: 0 problemów | 0 problemów (wszystkie poziomy) | ✅ | [`bandit.txt`](raporty/bandit.txt) |
-
-### 6.2 Przykładowe wykonane testy
-Fragment raportu `pytest -v` (scenariusze akceptacyjne, test stanowy, test wydajnościowy):
-```text
-tests/test_acceptance.py::test_s1_student_borrows_renews_and_returns_on_time PASSED
-tests/test_acceptance.py::test_s2_late_return_fine_and_payment PASSED
-tests/test_acceptance.py::test_s3_reservation_queue_with_uncollected_hold PASSED
-tests/test_acceptance.py::test_s4_long_overdue_blocks_account_until_paid PASSED
-tests/test_policy_and_money.py::test_fine_boundary_values[0-0.00] PASSED
-tests/test_policy_and_money.py::test_fine_boundary_values[1-0.50] PASSED
-tests/test_policy_and_money.py::test_fine_boundary_values[60-30.00] PASSED
-tests/test_policy_and_money.py::test_fine_boundary_values[61-30.00] PASSED
-tests/test_properties.py::TestLibraryStateMachine::runTest PASSED
-tests/test_performance.py::test_2000_operations_on_large_catalog_under_one_second PASSED
-============================= 198 passed in 2.36s ==============================
-```
-
-Przykład — scenariusz S3 (kolejka rezerwacji, `tests/test_acceptance.py`):
-1. A wypożycza jedyny egzemplarz; B i C rezerwują tytuł → kolejka [B, C].
-2. A próbuje przedłużyć → `RenewalNotAllowedError: Na ten tytuł czekają inni czytelnicy.`
-3. A oddaje egzemplarz → odłożony dla B (rezerwacja „gotowa do odbioru”), B dostaje powiadomienie.
-4. Mijają 4 dni, B nie odbiera → zadanie dzienne: rezerwacja B „wygasła”, egzemplarz odłożony dla C.
-5. C wypożycza → rezerwacja C „zrealizowana”, egzemplarz „wypożyczony”. **Wynik: zgodny z oczekiwanym.**
-
-Wynik demonstracji `python -m library_lending`:
 ```text
 [2025-10-01] Anna Kowalska wypożycza EGZ-1, termin zwrotu 2025-10-31
 [2025-10-01] Piotr Nowak rezerwuje tytuł (REZ-1)
@@ -311,106 +44,353 @@ Wynik demonstracji `python -m library_lending`:
 [2025-11-05] Anna Kowalska wpłaca 2.50 zł, pozostało 0.00 zł
 ```
 
-### 6.3 Testy mutacyjne
-Mutmut wprowadza do kodu drobne błędy (np. `<` → `<=`, `and` → `or`, zmiana stałej)
-i sprawdza, czy testy je wykryją. Mutant „zabity” to błąd wykryty przez testy.
+Przykład użycia w Pythonie:
 
-| Przebieg | Mutanty | Wykryte | Przeżyły | Wynik |
-|---|---|---|---|---|
-| 1 — po napisaniu testów | 415 | 307 | 108 | **74,0%** ❌ (< 80%) |
-| 2 — po analizie i uzupełnieniu testów | 415 | 361 | 54 | **87,0%** ✅ |
+```python
+import datetime as dt
+from library_lending import FixedClock, LibraryService, ReaderType
 
-**Analiza 108 mutantów z 1. przebiegu** ([`mutmut_przebieg1.txt`](raporty/mutmut_przebieg1.txt)):
-* **Błąd konfiguracji narzędzia** — mutmut 2.5 uznaje mutanta za zabitego tylko przy kodzie wyjścia 1.
-  Mutant psujący import modułu (np. `Decimal("XX0.01XX")`) kończy pytest kodem 2, więc był liczony jako
-  „przeżył”. Naprawione skryptem [`scripts/mutmut_runner.sh`](scripts/mutmut_runner.sh).
-* **Rzeczywiste luki w testach (dopisano 19 testów):**
-  * `and` → `or` w warunku „czytelnik ma odłożony egzemplarz tego tytułu” — brak przypadku z odłożonym egzemplarzem *innego* tytułu;
-  * zamiana wag 1↔3 w cyfrze kontrolnej ISBN-13 — jedyny przykład testowy (978-0-306-40615-7) **przypadkiem daje tę samą cyfrę kontrolną** dla obu wag; dodano dwa inne numery;
-  * wartości brzegowe konfiguracji polityki (1 dzień, limit 1, kara 0 zł) i brak klucza `max_loans`;
-  * niezmienność polityki (`frozen=True`), wartości domyślne modeli, etykiety stanów;
-  * rezerwacja w stanie innym niż „gotowa” z ustawionym egzemplarzem;
-  * pełne wyjście demonstracji i uruchomienie `python -m library_lending`.
+clock = FixedClock(dt.date(2025, 3, 3))
+library = LibraryService(clock=clock)
+book = library.add_book("978-0-306-40615-7", "Inżynieria oprogramowania", "I. Sommerville")
+copy = library.add_copy(book.isbn)
+anna = library.register_reader("Anna Kowalska", ReaderType.STUDENT)
 
-**Pozostałe 54 mutanty z 2. przebiegu** ([`mutmut.txt`](raporty/mutmut.txt)):
-* **48 — zmiana treści komunikatu** (np. `"Kwota…"` → `"XXKwota…XX"`). Testy sprawdzają kluczową frazę komunikatu
-  wyrażeniem regularnym, a nie cały tekst — to świadoma decyzja (testy nie psują się przy zmianie redakcji komunikatu).
-* **5 — mutanty równoważne** (nie zmieniają działania programu): 2× `TypeVar`, `rsplit("-", 2)` dla identyfikatorów
-  z jednym myślnikiem, `text != "XXXX"` w miejscu, do którego pusty tekst nigdy nie dociera, nazwisko autora w demo.
-* **1 — separator listy przetrzymanych egzemplarzy** (`", "`) — testy mają tylko jeden przetrzymany egzemplarz.
-  Kandydat do uzupełnienia.
-* **1 — przekroczenie czasu** (`if held is None` w anulowaniu rezerwacji) — liczony jako wykryty.
+loan = library.borrow(anna.reader_id, copy.copy_id)
+print(loan.loan_id, loan.due_date)                # WYP-1 2025-04-02
+clock.advance(35)
+library.return_copy(copy.copy_id)
+print(loan.fine)                                  # 2.50
+print(library.pay_fine(anna.reader_id, "2.50"))   # 0.00
+```
 
-### 6.4 Problemy wykryte w trakcie realizacji
-| # | Problem | Jak wykryty | Rozwiązanie |
+## Struktura projektu
+
+```text
+src/library_lending/
+├── __init__.py        publiczne API pakietu
+├── __main__.py        demonstracja (python -m library_lending)
+├── service.py         LibraryService — wszystkie operacje biblioteki
+├── policy.py          LendingPolicy — parametry regulaminu
+├── models.py          klasy danych i stany obiektów
+├── repository.py      InMemoryRepository — dane w pamięci
+├── money.py           kwoty pieniężne (Decimal)
+├── isbn.py            walidacja numerów ISBN
+├── clock.py           zegar systemowy i testowy
+├── notifications.py   powiadomienia czytelników
+└── errors.py          wyjątki z komunikatami po polsku
+tests/                 testy (198)
+raporty/               wyniki narzędzi jakości
+scripts/               generuj_raporty.sh, mutmut_runner.sh
+.github/workflows/     ci.yml — automatyczne testy w GitHub Actions
+```
+
+## Moduły i funkcje
+
+### `service.py` — klasa `LibraryService`
+
+Główna klasa systemu: wszystkie operacje wykonywane przez bibliotekarza. Konstruktor przyjmuje opcjonalnie
+`repository`, `policy`, `clock` i `notifier`; bez argumentów używa wartości domyślnych.
+
+| Metoda | Co robi |
+|---|---|
+| `add_book(isbn, title, author)` | Dodaje tytuł do katalogu; sprawdza ISBN i pola tekstowe. |
+| `add_copy(isbn)` | Dodaje egzemplarz; jeśli ktoś czeka na tytuł, egzemplarz od razu jest dla niego odkładany. |
+| `register_reader(name, reader_type)` | Rejestruje czytelnika (student albo pracownik). |
+| `borrow(reader_id, copy_id)` | Wypożycza egzemplarz: sprawdza blokadę, limit, czy czytelnik nie ma już tego tytułu i czy egzemplarz nie czeka na kogoś innego. |
+| `return_copy(copy_id)` | Przyjmuje zwrot, nalicza karę i odkłada egzemplarz dla pierwszej osoby z kolejki albo odstawia go na półkę. |
+| `renew(loan_id)` | Przedłuża wypożyczenie o 30 dni od bieżącego terminu. |
+| `reserve(reader_id, isbn)` | Dopisuje czytelnika do kolejki oczekujących na tytuł. |
+| `cancel_reservation(reservation_id)` | Anuluje rezerwację; odłożony egzemplarz przechodzi do następnej osoby. |
+| `queue_position(reservation_id)` | Zwraca pozycję w kolejce (1 = pierwsza). |
+| `expire_uncollected_holds()` | Zadanie dzienne: wygasza nieodebrane rezerwacje i przekazuje egzemplarze dalej. |
+| `pay_fine(reader_id, amount)` | Przyjmuje wpłatę; zwraca pozostałe zadłużenie. |
+| `block_reasons(reader_id)` | Lista powodów blokady konta (pusta = konto aktywne). |
+| `is_blocked(reader_id)` | Czy konto jest zablokowane. |
+| `overdue_loans()` | Raport przeterminowanych wypożyczeń od najstarszego terminu. |
+
+Metody pomocnicze (prywatne): `_require_text` (sprawdza pola tekstowe, najwyżej 200 znaków),
+`_ensure_not_blocked`, `_ensure_loan_limit`, `_borrowed_isbns`, `_reservation_released_by_borrow`, `_own_hold`,
+`_ensure_can_reserve`, `_shelve_or_hold` (odkłada egzemplarz albo odstawia go na półkę) i `_notify`
+(awaria powiadomień jest zapisywana w logu i nie przerywa zwrotu).
+
+### `policy.py` — klasa `LendingPolicy`
+
+Wszystkie parametry regulaminu w jednym miejscu (klasa niezmienna, `frozen=True`):
+
+| Pole | Domyślnie |
+|---|---|
+| `loan_days` | student 30, pracownik 60 dni |
+| `max_loans` | student 5, pracownik 10 |
+| `max_renewals` / `renewal_days` | 2 przedłużenia po 30 dni |
+| `daily_fine` / `max_fine_per_loan` | 0,50 zł za dzień / najwyżej 30,00 zł |
+| `block_threshold` | 10,00 zł |
+| `max_active_reservations` | 3 |
+| `pickup_days` | 3 dni na odbiór |
+
+Metody: `loan_period`, `due_date`, `max_active_loans`, `days_overdue`, `calculate_fine`, `blocks_account`.
+Metoda `__post_init__` odrzuca błędną konfigurację (np. ujemne kary, zerowy limit).
+
+### `models.py`
+
+* `ReaderType`: `STUDENT`, `EMPLOYEE`.
+* `CopyStatus`: `AVAILABLE` (dostępny), `ON_LOAN` (wypożyczony), `ON_HOLD` (odłożony dla rezerwującego).
+* `ReservationStatus`: `WAITING`, `READY`, `FULFILLED`, `CANCELLED`, `EXPIRED`.
+* Klasy danych: `Book`, `Copy`, `Reader` (z polem `balance_due` — zadłużenie),
+  `Loan` (`is_active`, `is_overdue()`), `Reservation` (`is_active`, `is_pickup_expired()`).
+
+### Pozostałe moduły
+
+| Moduł | Najważniejsze elementy |
+|---|---|
+| `money.py` | `parse_money` — zamienia tekst (`"12,50"`) lub `Decimal` na kwotę; odrzuca `float`, NaN, nieskończoność i więcej niż 2 miejsca po przecinku. `to_money` — zaokrągla do grosza (połówki w górę). Stałe `GROSZ`, `ZERO`. |
+| `isbn.py` | `is_valid_isbn`, `normalize_isbn` (usuwa myślniki i spacje), `isbn13_check_digit`, `isbn10_check_digit`. Cyfry są sprawdzane jako 0–9, bo `str.isdigit()` przepuszcza np. „²”. |
+| `repository.py` | `InMemoryRepository`: `next_id` (identyfikatory `EGZ-1`, `CZ-1`, `WYP-1`, `REZ-1`), metody `add_*` i `get_*`, `close_loan`, `copies_of`, `available_copies`, `active_loan_for_copy`, `active_loans_of`, `active_loans`, `active_reservations_of`, `waiting_reservations`, `first_waiting_reservation`, `ready_reservation_for_copy`, `held_copy`. |
+| `clock.py` | `Clock` (interfejs), `SystemClock` (data systemowa), `FixedClock` z metodą `advance(days)` — w testach pozwala „przesuwać czas”. |
+| `notifications.py` | `Notifier` (interfejs), `InMemoryNotifier` z metodami `notify` i `messages_for`. |
+| `errors.py` | Wyjątki opisane niżej. |
+| `__main__.py` | `main()` — demonstracja działania. |
+
+Wyjątki (wszystkie dziedziczą po `LibraryError`):
+
+| Wyjątek | Kiedy |
+|---|---|
+| `ValidationError` | błędny ISBN, puste lub za długie pole tekstowe |
+| `NotFoundError` | nieznany identyfikator |
+| `ReaderBlockedError` | konto zablokowane (kary lub przetrzymanie) |
+| `LoanLimitExceededError` | przekroczony limit wypożyczeń |
+| `CopyNotAvailableError` | egzemplarz wypożyczony, odłożony dla innej osoby albo czytelnik ma już ten tytuł |
+| `RenewalNotAllowedError` | przedłużenie niedozwolone |
+| `ReservationNotAllowedError` | rezerwacja niedozwolona |
+| `InvalidOperationError` | operacja niemożliwa w danym stanie (np. zwrot niewypożyczonego egzemplarza) |
+| `InvalidPaymentError` | niepoprawna kwota wpłaty |
+
+## Testy
+
+198 testów, wszystkie zaliczone:
+
+| Rodzaj | Liczba | Pliki | Uruchomienie |
 |---|---|---|---|
-| P-1 | Czytelnik z odłożonym egzemplarzem mógł wypożyczyć *inny* egzemplarz tego samego tytułu — rezerwacja „wisiała” i blokowała egzemplarz dla innych; można było też mieć 2 egzemplarze jednego tytułu. | Przegląd logiki przy pisaniu tablicy decyzyjnej (materializacja ryzyka RZ-04) | Doprecyzowano RB-01 i RB-07, dodano testy `test_second_copy_of_same_title_is_refused`, `test_reader_with_hold_must_take_the_held_copy` |
-| P-2 | Pokrycie gałęzi 99,5% — niesprawdzona gałąź: czytelnik z rezerwacją innego tytułu wypożycza dostępny egzemplarz. | `pytest-cov` (gałąź 181→180 w `service.py`) | Dodano `test_reservation_of_other_title_does_not_prevent_borrowing` → 100% |
-| P-3 | Wynik testów mutacyjnych 74% < 80% (KA-07 niespełnione). | `mutmut` | Analiza mutantów i 19 nowych testów → 87,0% (sekcja 6.3) |
-| P-4 | Narzędzie liczyło mutanty psujące import jako „przeżyłe”. | Ręczna weryfikacja podejrzanego wyniku | Skrypt runnera normalizujący kod wyjścia |
-| P-5 | mutmut 3.x na macOS: wszystkie 675 mutantów kończyły się błędem `segfault` (`setproctitle` po `fork()`). | Pierwsze uruchomienie | Ręczne sprawdzenie, że błąd jest po stronie narzędzia; użyto mutmut 2.5.1 |
-| P-6 | pylint 9,85/10 — ostrzeżenia projektowe dla klas danych i protokołów; flake8: 1 za długa linia. | `pylint`, `flake8` | Złagodzone 3 progi z uzasadnieniem w `pyproject.toml`; poprawiona linia → 10,00/10, 0 uwag |
+| jednostkowe | 96 | `test_isbn.py`, `test_models.py`, `test_policy_and_money.py` | `pytest -m unit` |
+| integracyjne | 87 | `test_borrowing.py`, `test_catalog.py`, `test_renewals.py`, `test_reservations.py`, `test_returns_and_payments.py` | `pytest -m integration` |
+| akceptacyjne | 6 | `test_acceptance.py` | `pytest -m acceptance` |
+| oparte na własnościach | 8 | `test_properties.py` | `pytest -m property` |
+| wydajnościowe | 1 | `test_performance.py` | `pytest -m performance` |
 
-Wniosek z P-4 i P-5: **wyniki narzędzi też trzeba weryfikować**. Gdyby nie ręczne sprawdzenie, raport
-pokazywałby błędną (zaniżoną) skuteczność testów.
+Zastosowane techniki: klasy równoważności, wartości brzegowe, tablice decyzyjne, przejścia stanów,
+testy oparte na własnościach (Hypothesis), scenariusze akceptacyjne (Given / When / Then).
 
----
+Wspólne elementy testów:
+* `conftest.py` — fixtury `clock` (`FixedClock`), `notifier`, `library`, `book`, `copy`, `student`, `employee`, `make_copies`,
+* `helpers.py` — `isbn_for` (generuje poprawny ISBN), `snapshot` (zapis stanu systemu do sprawdzenia, czy odrzucona operacja niczego nie zmieniła).
 
-## 7. Wnioski
-**Czy rozwiązanie spełnia wymagania jakościowe?** Tak — wszystkie 12 kryteriów akceptacji (KA-01…KA-12)
-jest spełnionych, w tym te z wyraźnym zapasem (wydajność > 100× poniżej limitu, pokrycie 100%).
-Najwięcej wniosło połączenie trzech technik: testów brzegowych (dokładność kar), testu stanowego
-z niezmiennikami (spójność stanu) i testów mutacyjnych, które pokazały, że **100% pokrycia nie oznacza
-skutecznych testów** — przy pełnym pokryciu początkowo przeżywało 26% mutantów (tylko kilka z powodu
-błędu konfiguracji narzędzia, pozostałe — z powodu luk w testach).
+### Testy jednostkowe
 
-**Najbardziej ryzykowne obszary:**
-1. **Kolejka rezerwacji i stany egzemplarzy** (RZ-02, RZ-03) — najwięcej logiki i przejść stanów; tu znaleziono
-   lukę P-1. Ryzyko obniżone testem stanowym, ale pozostaje największe przy dalszym rozwoju.
-2. **Naliczanie kar** (RZ-01) — dotyczy pieniędzy; ryzyko obniżone (`Decimal`, wartości brzegowe, własności).
-3. **Obszary poza prototypem** — współbieżność (RZ-11) oraz dane osobowe i dostęp (RZ-05) są tylko
-   zaakceptowane, nie rozwiązane. Przed wdrożeniem to one byłyby ryzykami o najwyższym priorytecie.
+`test_isbn.py`
 
-**Co można byłoby poprawić:**
-* trwałe przechowywanie danych w bazie (np. SQLite/PostgreSQL) z transakcjami — rozwiązuje RZ-11 i zastępuje ręczną atomowość;
-* kontrola dostępu (role bibliotekarz/administrator), dziennik audytu operacji, szyfrowanie danych osobowych (RZ-05);
-* kolejka powiadomień z ponawianiem wysyłki zamiast samego logowania błędu (RZ-10);
-* uwzględnienie dni zamknięcia biblioteki (święta) przy liczeniu kar i terminów;
-* testy mutacyjne w CI (np. raz w tygodniu) i dodatkowy test separatora listy przetrzymanych egzemplarzy;
-* REST API lub interfejs graficzny z testami end-to-end i testami użyteczności z bibliotekarzami.
+| Test | Co sprawdza |
+|---|---|
+| `test_valid_isbn_is_accepted` | poprawne ISBN-13 i ISBN-10 (z myślnikami, spacjami, znakiem X) |
+| `test_invalid_isbn_is_rejected` | zła cyfra kontrolna, zła długość, litery, cyfry arabskie i „²” |
+| `test_normalize_removes_separators_and_uppercases_x` | usuwanie separatorów, „x” → „X” |
+| `test_normalize_rejects_invalid_values_with_message` | błędne wartości dają `ValidationError` z komunikatem |
+| `test_check_digits_known_values` | cyfry kontrolne dla znanych numerów |
+| `test_check_digit_zero_case` | przypadek, gdy cyfra kontrolna wynosi 0 |
+| `test_isbn13_check_digit_requires_12_digits` | wyliczenie cyfry ISBN-13 wymaga dokładnie 12 cyfr |
+| `test_isbn10_check_digit_requires_9_digits` | wyliczenie znaku ISBN-10 wymaga dokładnie 9 cyfr |
 
----
+`test_policy_and_money.py`
 
-## 8. Uzasadnienie kluczowych decyzji
-* **`Decimal` zamiast `float`.** `0.1 + 0.2 != 0.3` w `float`. Przy pieniądzach to niedopuszczalne (RZ-01), dlatego `float` jest jawnie odrzucany przy wpłatach.
-* **Wstrzykiwany zegar (`Clock`).** Reguły zależą od dat, więc testy muszą móc „przesunąć czas” w sposób deterministyczny. Bez tego testy terminów byłyby niestabilne albo niemożliwe.
-* **„Najpierw walidacja, potem zmiana” (RB-10).** Proste i sprawdzalne podejście do atomowości bez transakcji. Hypothesis sprawdza je automatycznie dla każdej odrzuconej operacji.
-* **Test stanowy z niezmiennikami.** Ręcznie pisane przypadki sprawdzają scenariusze, które przewidziałam. Losowe sekwencje operacji sprawdzają też kombinacje, o których nie pomyślałam, a to w kolejce rezerwacji jest największe ryzyko (RZ-02, RZ-03).
-* **Próg pokrycia 90% / 85%.** Wysoki, ale osiągalny; 100% nie jest celem samym w sobie. Dlatego dodatkowo mierzę skuteczność testów testami mutacyjnymi (RZ-09).
-* **Złagodzenie trzech reguł pylinta** (`max-attributes`, `min-public-methods`, `max-public-methods`). Klasy danych mają naturalnie wiele pól, a protokoły (`Clock`, `Notifier`) jedną metodę. Zmiana jest jawna w `pyproject.toml` i opisana komentarzem.
-* **Powiadomienia nie przerywają operacji.** Zwrot książki jest ważniejszy niż e-mail. Utrata powiadomienia jest mniej szkodliwa niż wycofanie zwrotu (RZ-10).
+| Test | Co sprawdza |
+|---|---|
+| `test_fine_boundary_values` | 11 wartości brzegowych kary: od zwrotu przed terminem po 365 dni spóźnienia |
+| `test_fine_counts_calendar_days_across_leap_day` | 28.02 → 01.03.2024 to 2 dni spóźnienia |
+| `test_fine_has_two_decimal_places` | kara ma zawsze 2 miejsca po przecinku |
+| `test_custom_daily_fine_is_rounded_to_grosz` | zaokrąglenie kary do grosza przy nietypowej stawce |
+| `test_loan_period_and_limit_per_reader_type` | okres i limit dla studenta i pracownika |
+| `test_due_date_crosses_year_boundary` | termin zwrotu przechodzący na nowy rok |
+| `test_block_threshold_boundary` | granica progu blokady 10 zł |
+| `test_policy_rejects_invalid_configuration` | 11 błędnych konfiguracji regulaminu |
+| `test_policy_allows_zero_renewals` | regulamin bez przedłużeń jest dozwolony |
+| `test_smallest_valid_policy_is_accepted` | najmniejsze poprawne wartości (1 dzień, limit 1, kara 0 zł) |
+| `test_policy_cannot_be_modified_at_runtime` | regulaminu nie da się zmienić po utworzeniu |
+| `test_parse_money_accepts_valid_amounts` | `"12.50"`, `"12,50"`, `" 3 "`, `Decimal` |
+| `test_parse_money_rejects_invalid_amounts` | `float`, tekst, NaN, nieskończoność, 3 miejsca po przecinku, za duża liczba |
+| `test_to_money_rounds_half_up` | zaokrąglanie połówek w górę |
 
----
+`test_models.py`
 
-## 9. Jak uruchomić
+| Test | Co sprawdza |
+|---|---|
+| `test_new_objects_have_safe_defaults` | wartości domyślne nowych obiektów (dostępny egzemplarz, zadłużenie 0 zł itd.) |
+| `test_polish_labels_shown_to_users` | polskie nazwy stanów widoczne dla użytkownika |
+| `test_pickup_is_not_expired_without_deadline` | rezerwacja bez terminu odbioru nie wygasa |
+
+### Testy integracyjne
+
+`test_borrowing.py`
+
+| Test | Co sprawdza |
+|---|---|
+| `test_borrow_creates_loan_and_marks_copy` | wypożyczenie z terminem 30 dni, egzemplarz „wypożyczony” |
+| `test_employee_gets_60_days` | termin 60 dni dla pracownika |
+| `test_loan_limit_boundary` | 5. (10.) wypożyczenie przechodzi, 6. (11.) jest odrzucane |
+| `test_returning_one_book_frees_a_slot` | po zwrocie można znowu wypożyczyć |
+| `test_copy_already_on_loan_cannot_be_borrowed` | nie można wypożyczyć wypożyczonego egzemplarza |
+| `test_second_copy_of_same_title_is_refused` | drugi egzemplarz tego samego tytułu jest odrzucany |
+| `test_block_threshold_on_borrow` | zadłużenie 9,99 / 10,00 / 10,01 zł: sukces / blokada / blokada |
+| `test_overdue_loan_blocks_new_borrowing` | w dniu terminu konto aktywne, dzień później blokada |
+| `test_block_reasons_lists_all_causes` | `block_reasons` podaje oba powody blokady |
+| `test_borrow_with_unknown_ids` | nieznany czytelnik lub egzemplarz → `NotFoundError` |
+| `test_rejected_borrow_does_not_change_state` | odrzucone wypożyczenie niczego nie zmienia |
+| `test_overdue_loans_report_is_sorted_by_due_date` | raport przeterminowanych jest posortowany |
+
+`test_renewals.py`
+
+| Test | Co sprawdza |
+|---|---|
+| `test_renewal_extends_from_current_due_date` | przedłużenie liczy się od bieżącego terminu |
+| `test_renewal_limit_boundary` | 2 przedłużenia przechodzą, 3. jest odrzucane |
+| `test_renewal_on_due_date_is_allowed` | przedłużenie w dniu terminu jest dozwolone |
+| `test_overdue_loan_cannot_be_renewed` | po terminie nie można przedłużyć |
+| `test_renewal_refused_when_someone_waits` | odmowa, gdy ktoś czeka na tytuł |
+| `test_renewal_refused_for_blocked_reader` | odmowa dla zablokowanego konta |
+| `test_finished_loan_cannot_be_renewed` | nie można przedłużyć zakończonego wypożyczenia |
+| `test_unknown_loan` | nieznane wypożyczenie → `NotFoundError` |
+
+`test_reservations.py`
+
+| Test | Co sprawdza |
+|---|---|
+| `test_reserve_when_no_copy_available` | rezerwacja, gdy wszystkie egzemplarze są wypożyczone |
+| `test_reserve_title_without_any_copies` | rezerwacja tytułu bez egzemplarzy |
+| `test_queue_is_fifo` | kolejka według kolejności zgłoszeń |
+| `test_reserve_refused_when_copy_on_shelf` | odmowa, gdy egzemplarz stoi na półce |
+| `test_duplicate_reservation_refused` | nie można zarezerwować tego samego tytułu dwa razy |
+| `test_cannot_reserve_title_you_are_holding` | nie można rezerwować tytułu, który się ma wypożyczony |
+| `test_reservation_limit_boundary` | 3 rezerwacje przechodzą, 4. jest odrzucana |
+| `test_blocked_reader_cannot_reserve` | zablokowany czytelnik nie rezerwuje |
+| `test_reserve_unknown_book_or_reader` | nieznany tytuł lub czytelnik |
+| `test_only_first_in_queue_can_collect` | odłożony egzemplarz może odebrać tylko pierwsza osoba |
+| `test_reader_with_hold_must_take_the_held_copy` | osoba z odłożonym egzemplarzem musi wziąć właśnie ten egzemplarz |
+| `test_collecting_after_deadline_is_refused` | odbiór po terminie jest odrzucany |
+| `test_expired_hold_passes_copy_to_next_reader` | po wygaśnięciu egzemplarz przechodzi do następnej osoby |
+| `test_expired_hold_without_queue_returns_copy_to_shelf` | bez kolejki egzemplarz wraca na półkę |
+| `test_cancel_ready_reservation_passes_copy_on` | anulowanie przekazuje egzemplarz dalej |
+| `test_cancel_inactive_reservation_fails` | nie można anulować nieaktywnej rezerwacji |
+| `test_queue_position_only_for_waiting` | pozycja w kolejce tylko dla oczekujących |
+| `test_new_copy_goes_to_waiting_reader` | nowy egzemplarz trafia do czekającej osoby |
+| `test_reservation_of_other_title_does_not_prevent_borrowing` | rezerwacja innego tytułu nie blokuje wypożyczenia |
+| `test_hold_of_other_title_does_not_prevent_borrowing` | odłożony egzemplarz innego tytułu nie blokuje wypożyczenia |
+
+`test_returns_and_payments.py`
+
+| Test | Co sprawdza |
+|---|---|
+| `test_return_on_time_has_no_fine` | zwrot w terminie bez kary |
+| `test_late_return_adds_fine_to_balance` | kara dopisana do zadłużenia |
+| `test_fines_from_several_loans_accumulate` | kary z kilku wypożyczeń się sumują |
+| `test_returning_copy_that_is_not_on_loan_fails` | zwrot niewypożyczonego egzemplarza jest odrzucany |
+| `test_return_of_unknown_copy` | nieznany egzemplarz → `NotFoundError` |
+| `test_return_with_queue_holds_copy_and_notifies` | zwrot przy kolejce: egzemplarz odłożony, wysłane powiadomienie |
+| `test_notification_failure_does_not_break_return` | awaria powiadomień nie przerywa zwrotu |
+| `test_partial_payment` | wpłata części długu |
+| `test_payment_below_threshold_unblocks_account` | spadek długu poniżej 10 zł odblokowuje konto |
+| `test_full_payment_clears_balance` | wpłata całości zeruje dług |
+| `test_invalid_payment_is_rejected_without_changes` | błędne kwoty odrzucone, stan bez zmian |
+| `test_payment_when_nothing_is_due` | wpłata bez zadłużenia jest odrzucana |
+
+`test_catalog.py`
+
+| Test | Co sprawdza |
+|---|---|
+| `test_add_book_normalizes_isbn_and_trims_text` | zapis ISBN bez separatorów, usuwanie spacji z tekstu |
+| `test_add_book_validates_input` | niepoprawne dane książki są odrzucane |
+| `test_title_of_exactly_200_characters_is_accepted` | granica długości tekstu (200 znaków) |
+| `test_duplicate_isbn_is_rejected` | nie można dodać dwa razy tego samego ISBN |
+| `test_add_copy_creates_available_copies_with_unique_ids` | nowe egzemplarze są dostępne i mają różne numery |
+| `test_add_copy_of_unknown_book_fails` | egzemplarz nieistniejącego tytułu |
+| `test_register_reader` | rejestracja czytelnika |
+| `test_register_reader_validates_input` | niepoprawne dane czytelnika są odrzucane |
+| `test_repository_reports_missing_objects` | brakujący obiekt → `NotFoundError` |
+| `test_repository_held_copy_requires_ready_reservation` | odłożony egzemplarz tylko dla rezerwacji gotowej do odbioru |
+| `test_repository_ready_reservation_lookup_fails_for_copy_not_on_hold` | brak rezerwacji dla nieodłożonego egzemplarza |
+| `test_identifiers_are_numbered_per_prefix` | osobna numeracja `EGZ-`, `CZ-`, `WYP-`, `REZ-` |
+| `test_fixed_clock_moves_only_forward` | zegar testowy nie cofa się w czasie |
+| `test_system_clock_returns_today` | zegar systemowy zwraca dzisiejszą datę |
+| `test_service_has_sensible_defaults` | `LibraryService()` bez argumentów ma sensowne ustawienia |
+| `test_in_memory_notifier_filters_by_reader` | `messages_for` zwraca wiadomości jednego czytelnika |
+
+### Testy akceptacyjne (`test_acceptance.py`)
+
+| Test | Scenariusz |
+|---|---|
+| `test_s1_student_borrows_renews_and_returns_on_time` | wypożyczenie, przedłużenie po 25 dniach, zwrot 50. dnia → brak kary |
+| `test_s2_late_return_fine_and_payment` | zwrot 10 dni po terminie → kara 5 zł, wpłata zeruje dług |
+| `test_s3_reservation_queue_with_uncollected_hold` | kolejka: odmowa przedłużenia, nieodebrany egzemplarz przechodzi do następnej osoby |
+| `test_s4_long_overdue_blocks_account_until_paid` | 180 dni przetrzymania → blokada, kara 30 zł, odblokowanie po spadku długu poniżej 10 zł |
+| `test_demo_output` | demonstracja wypisuje oczekiwany tekst |
+| `test_demo_runs_as_module` | działa polecenie `python -m library_lending` |
+
+### Testy oparte na własnościach (`test_properties.py`, Hypothesis)
+
+| Test | Własność |
+|---|---|
+| `test_fine_is_never_negative_and_never_above_cap` | kara zawsze w przedziale 0–30 zł |
+| `test_fine_is_monotonic_in_delay` | dłuższe spóźnienie nigdy nie daje mniejszej kary |
+| `test_fine_is_linear_below_cap` | do limitu kara rośnie o 0,50 zł dziennie |
+| `test_generated_isbn13_is_valid` | ISBN z wyliczoną cyfrą kontrolną jest poprawny |
+| `test_isbn13_detects_every_single_digit_error` | zmiana dowolnej jednej cyfry jest wykrywana |
+| `test_isbn_validator_never_crashes` | walidator nie wywraca się na żadnym tekście |
+| `test_parse_money_returns_cents_or_raises_domain_error` | kwota w groszach albo `InvalidPaymentError` |
+| `TestLibraryStateMachine` | test stanowy — opis niżej |
+
+Test stanowy (klasa `LibraryMachine`) wykonuje 150 losowych sekwencji po 40 operacji na małej bibliotece.
+Operacje: `add_copy`, `borrow`, `return_copy`, `renew`, `reserve`, `cancel`, `pay`, `time_passes`. Jeśli operacja
+zostanie odrzucona, stan musi pozostać bez zmian. Po każdym kroku sprawdzane są niezmienniki:
+
+* `i1_copy_status_matches_loans` — egzemplarz jest wypożyczony wtedy i tylko wtedy, gdy ma jedno aktywne wypożyczenie,
+* `i2_loan_limits_respected` — nikt nie przekracza limitu wypożyczeń,
+* `i3_balances_non_negative` — zadłużenie nigdy nie jest ujemne i jest liczone w groszach,
+* `i4_no_copy_on_shelf_while_someone_waits` — gdy ktoś czeka na tytuł, żaden egzemplarz nie stoi na półce,
+* `i5_held_copies_match_ready_reservations` — każdy odłożony egzemplarz ma dokładnie jedną gotową rezerwację,
+* `i6_renewals_within_limit` — liczba przedłużeń nie przekracza limitu.
+
+### Test wydajnościowy (`test_performance.py`)
+
+`test_2000_operations_on_large_catalog_under_one_second` — 1000 wypożyczeń i 1000 zwrotów na katalogu
+10 000 egzemplarzy i 1000 czytelników musi trwać krócej niż 1 s (wynik: ok. 7 ms).
+
+## Narzędzia jakości
+
+| Narzędzie | Co sprawdza | Próg | Wynik | Raport |
+|---|---|---|---|---|
+| pytest | testy | wszystkie zaliczone | 198 / 198 | `raporty/pytest.txt` |
+| pytest-cov | pokrycie kodu testami | ≥ 90% instrukcji, ≥ 85% gałęzi | 100% / 100% | `raporty/pokrycie.txt` |
+| mutmut 2.5.1 | testy mutacyjne | ≥ 80% wykrytych błędów | 87,0% (361 z 415) | `raporty/mutmut.txt` |
+| pylint | jakość kodu | ≥ 9,0 / 10 | 10,00 / 10 | `raporty/pylint.txt` |
+| flake8 | styl kodu | 0 uwag | 0 | `raporty/flake8.txt` |
+| mypy (`--strict`) | typy | 0 błędów | 0 | `raporty/mypy.txt` |
+| radon, xenon | złożoność i utrzymywalność | złożoność funkcji ≤ 10 | średnio 2,1, najwyżej 8 | `raporty/radon_cc.txt`, `raporty/radon_mi.txt` |
+| bandit | bezpieczeństwo kodu | 0 problemów | 0 | `raporty/bandit.txt` |
+
+Wygenerowanie wszystkich raportów od nowa:
+
 ```bash
-python -m venv .venv && source .venv/bin/activate
-pip install -e ".[dev]"
-python -m library_lending          # demonstracja scenariusza
-pytest                             # wszystkie testy
-pytest -m acceptance               # tylko scenariusze akceptacyjne (także: unit, integration, property, performance)
-pytest --cov                       # testy + pokrycie
-./scripts/generuj_raporty.sh       # wszystkie raporty do katalogu raporty/
+./scripts/generuj_raporty.sh
+```
 
-pip install -e ".[mutacje]"        # testy mutacyjne (ok. 15 min)
+Testy mutacyjne (ok. 15 minut, uruchamiane lokalnie):
+
+```bash
+pip install -e ".[mutacje]"
 ./scripts/generuj_raporty.sh --mutmut
 ```
 
-Struktura repozytorium:
-```
-src/library_lending/    kod systemu
-tests/                  testy (pytest + Hypothesis)
-raporty/                wyniki narzędzi jakości
-scripts/                skrypt generujący raporty
-.github/workflows/      CI (GitHub Actions)
-```
+Skrypt `scripts/mutmut_runner.sh` poprawia sposób, w jaki mutmut odczytuje wynik testów — bez niego część
+wykrytych błędów była liczona jako niewykryta.
+
+## Ciągła integracja
+
+Przy każdej zmianie GitHub Actions (`.github/workflows/ci.yml`) uruchamia na Pythonie 3.9, 3.12 i 3.13:
+testy z pomiarem pokrycia (próg 90%), flake8, pylint (próg 9,0), mypy, xenon i bandit.
