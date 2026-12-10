@@ -1,4 +1,4 @@
-"""Testy jednostkowe polityki wypożyczeń i obsługi kwot (RB-01, RB-02, RB-04, RB-08).
+"""Testy jednostkowe polityki wypożyczeń i obsługi kwot.
 
 Najważniejsza technika: analiza wartości brzegowych dla naliczania kar.
 """
