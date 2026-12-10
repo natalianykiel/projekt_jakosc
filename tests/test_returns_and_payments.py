@@ -1,4 +1,4 @@
-"""Testy integracyjne zwrotów, kar i wpłat (RB-04, RB-07, RB-08) oraz odporności na awarie."""
+"""Testy integracyjne zwrotów, kar i wpłat oraz odporności na awarie."""
 
 from __future__ import annotations
 
