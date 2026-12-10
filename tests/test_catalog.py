@@ -1,4 +1,4 @@
-"""Testy integracyjne: katalog, czytelnicy, repozytorium, zegar (RB-09)."""
+"""Testy integracyjne: katalog, czytelnicy, repozytorium, zegar."""
 
 from __future__ import annotations
 
