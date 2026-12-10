@@ -1,4 +1,4 @@
-"""Testy jednostkowe walidacji ISBN (RB-09).
+"""Testy jednostkowe walidacji ISBN.
 
 Technika: podział na klasy równoważności + wartości brzegowe długości (9/10/11, 12/13/14).
 """
