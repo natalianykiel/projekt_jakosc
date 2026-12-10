@@ -1,0 +1,3 @@
+$ mypy
+Success: no issues found in 11 source files
+[kod wyjścia: 0]

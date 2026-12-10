@@ -1,0 +1,6 @@
+$ python -m pytest -q -s -p no:cacheprovider -m performance
+
+2000 operacji: 7.1 ms
+.
+1 passed, 197 deselected in 0.19s
+[kod wyjścia: 0]

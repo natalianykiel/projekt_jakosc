@@ -1,0 +1,32 @@
+name: CI — jakość kodu
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  quality:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version: ["3.9", "3.12", "3.13"]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python-version }}
+      - name: Instalacja
+        run: pip install -e ".[dev]"
+      - name: Testy + pokrycie (KA-01, KA-05, KA-10)
+        run: pytest --cov --cov-report=term-missing --cov-fail-under=90
+      - name: Styl — flake8
+        run: flake8 src tests
+      - name: Analiza statyczna — pylint (KA-07)
+        run: pylint src/library_lending --fail-under=9.0
+      - name: Typowanie — mypy --strict (KA-08)
+        run: mypy
+      - name: Złożoność — xenon/radon (KA-07)
+        run: xenon --max-absolute B --max-modules A --max-average A src
+      - name: Bezpieczeństwo — bandit (KA-09)
+        run: bandit -r src -ll

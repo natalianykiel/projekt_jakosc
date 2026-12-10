@@ -1,0 +1,25 @@
+$ python -m pytest -q -p no:cacheprovider --cov --cov-report=term-missing
+........................................................................ [ 36%]
+........................................................................ [ 72%]
+......................................................                   [100%]
+================================ tests coverage ================================
+_______________ coverage: platform darwin, python 3.9.6-final-0 ________________
+
+Name                                   Stmts   Miss Branch BrPart  Cover   Missing
+----------------------------------------------------------------------------------
+src/library_lending/__init__.py            7      0      0      0   100%
+src/library_lending/__main__.py           31      0      2      0   100%
+src/library_lending/clock.py              17      0      2      0   100%
+src/library_lending/errors.py             10      0      0      0   100%
+src/library_lending/isbn.py               30      0     10      0   100%
+src/library_lending/models.py             66      0      0      0   100%
+src/library_lending/money.py              26      0      8      0   100%
+src/library_lending/notifications.py      11      0      0      0   100%
+src/library_lending/policy.py             47      0     10      0   100%
+src/library_lending/repository.py         82      0      6      0   100%
+src/library_lending/service.py           207      0     66      0   100%
+----------------------------------------------------------------------------------
+TOTAL                                    534      0    104      0   100%
+Required test coverage of 90.0% reached. Total coverage: 100.00%
+198 passed in 4.20s
+[kod wyjścia: 0]

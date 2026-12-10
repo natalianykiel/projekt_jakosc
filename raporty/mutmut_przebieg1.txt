@@ -1,0 +1,61 @@
+# Przebieg 1 — przed uzupełnieniem testów; runner bez normalizacji kodu wyjścia
+$ mutmut results
+To apply a mutant on disk:
+    mutmut apply <id>
+
+To show a mutant:
+    mutmut show <id>
+
+
+Timed out ⏰ (3)
+
+---- src/library_lending/service.py (3) ----
+
+90, 120-121
+
+Suspicious 🤔 (5)
+
+---- src/library_lending/models.py (1) ----
+
+182
+
+---- src/library_lending/service.py (4) ----
+
+83, 117, 123-124
+
+Survived 🙁 (108)
+
+---- src/library_lending/__main__.py (15) ----
+
+387-389, 394-395, 398, 400, 403, 405-406, 408-409, 412, 414-415
+
+---- src/library_lending/clock.py (1) ----
+
+266
+
+---- src/library_lending/isbn.py (6) ----
+
+201, 210, 215-216, 229, 262
+
+---- src/library_lending/models.py (23) ----
+
+151-167, 169-170, 174, 181, 188-189
+
+---- src/library_lending/money.py (7) ----
+
+317, 319, 325-326, 328, 330, 332
+
+---- src/library_lending/policy.py (13) ----
+
+273, 281, 283, 285, 293-295, 297-298, 301, 305-306, 309
+
+---- src/library_lending/repository.py (7) ----
+
+335-336, 338, 362, 382, 385-386
+
+---- src/library_lending/service.py (36) ----
+
+7, 10, 20-21, 24, 28, 31, 42, 44-45, 52, 62-63, 65, 69-71, 74-75, 79, 88-89, 91, 94, 103, 106, 108, 110, 113, 119, 129-130, 141-142, 146, 148
+
+Podsumowanie: {'bad_survived': 108, 'bad_timeout': 3, 'ok_killed': 299, 'ok_suspicious': 5}
+Wykryte mutanty: 307/415 = 74.0%

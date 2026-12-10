@@ -1,0 +1,56 @@
+$ mutmut results   # przebieg 2 — po uzupełnieniu testów i poprawie runnera
+To apply a mutant on disk:
+    mutmut apply <id>
+
+To show a mutant:
+    mutmut show <id>
+
+
+Timed out ⏰ (1)
+
+---- src/library_lending/service.py (1) ----
+
+124
+
+Suspicious 🤔 (4)
+
+---- src/library_lending/models.py (2) ----
+
+171, 182
+
+---- src/library_lending/service.py (2) ----
+
+83, 90
+
+Survived 🙁 (54)
+
+---- src/library_lending/__main__.py (1) ----
+
+395
+
+---- src/library_lending/clock.py (1) ----
+
+266
+
+---- src/library_lending/isbn.py (4) ----
+
+201, 210, 229, 262
+
+---- src/library_lending/money.py (5) ----
+
+325-326, 328, 330, 332
+
+---- src/library_lending/policy.py (4) ----
+
+294, 298, 305, 309
+
+---- src/library_lending/repository.py (6) ----
+
+335-336, 338, 362, 382, 386
+
+---- src/library_lending/service.py (33) ----
+
+7, 10, 20-21, 24, 28, 31, 42, 44-45, 52, 62-63, 65, 70-71, 74-75, 79, 88-89, 91, 103, 106, 108, 110, 113, 119, 129-130, 142, 146, 148
+
+Podsumowanie: {'bad_survived': 54, 'bad_timeout': 1, 'ok_killed': 356, 'ok_suspicious': 4}
+Wykryte mutanty: 361/415 = 87.0%

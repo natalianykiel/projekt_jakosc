@@ -1,0 +1,13 @@
+$ radon mi src -s
+src/library_lending/service.py - A (30.30)
+src/library_lending/models.py - A (40.64)
+src/library_lending/isbn.py - A (61.47)
+src/library_lending/clock.py - A (84.91)
+src/library_lending/policy.py - A (57.27)
+src/library_lending/__init__.py - A (100.00)
+src/library_lending/money.py - A (86.12)
+src/library_lending/notifications.py - A (66.93)
+src/library_lending/errors.py - A (100.00)
+src/library_lending/repository.py - A (48.99)
+src/library_lending/__main__.py - A (61.04)
+[kod wyjścia: 0]
