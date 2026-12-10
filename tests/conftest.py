@@ -15,8 +15,6 @@ from library_lending.service import LibraryService
 
 from helpers import START, isbn_for
 
-# Profile Hypothesis: pełny (domyślny, także w CI) i szybki — do testów mutacyjnych,
-# gdzie cały zestaw testów uruchamiany jest setki razy.
 settings.register_profile("pelny", max_examples=150, deadline=None)
 settings.register_profile("mutacje", max_examples=25, deadline=None)
 settings.load_profile(os.getenv("HYPOTHESIS_PROFILE", "pelny"))
