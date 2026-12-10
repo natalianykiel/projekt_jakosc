@@ -1,4 +1,4 @@
-"""Testy integracyjne rezerwacji (RB-06, RB-07).
+"""Testy integracyjne rezerwacji.
 
 Technika: testowanie przejść stanów rezerwacji
 WAITING → READY → FULFILLED / CANCELLED / EXPIRED.
