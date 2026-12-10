@@ -2,7 +2,7 @@
 
 1. Własności funkcji czystych (kary, ISBN, kwoty) sprawdzane na setkach losowych danych.
 2. Test stanowy: losowe sekwencje operacji bibliotekarza; po każdym kroku sprawdzane są
-   niezmienniki I1–I6, a każda odrzucona operacja nie może zmienić stanu (RB-10).
+   niezmienniki, a każda odrzucona operacja nie może zmienić stanu.
 """
 
 from __future__ import annotations
