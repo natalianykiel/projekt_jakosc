@@ -1,6 +1,6 @@
 # System wypożyczeń biblioteki
 
-Projekt z przedmiotu **Jakość oprogramowania** (Uniwersytet Łódzki).
+Projekt z przedmiotu **Zarządzanie jakością**.
 Autorka: **Natalia Nykiel**
 
 Prototyp systemu wypożyczeń w bibliotece uczelnianej napisany w Pythonie (3.9 lub nowszy) wraz z zestawem
