@@ -1,4 +1,4 @@
-"""Scenariusze akceptacyjne S1–S4 (historyjki użytkownika, format Given / When / Then).
+"""Scenariusze akceptacyjne.
 
 Każdy scenariusz przechodzi przez kilka operacji tak, jak zrobiłby to bibliotekarz.
 """
